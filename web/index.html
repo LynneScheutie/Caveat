@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>炒股模拟器</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <header>
+    <div class="brand"><span class="dot"></span>炒股模拟器<span class="tag">模拟盘</span></div>
+    <div class="metrics">
+      <div class="metric"><label>总资产</label><b id="m-total" class="num">--</b></div>
+      <div class="metric"><label>可用资金</label><b id="m-cash" class="num">--</b></div>
+      <div class="metric"><label>持仓市值</label><b id="m-mv" class="num">--</b></div>
+      <div class="metric"><label>浮动盈亏</label><b id="m-float" class="num">--</b></div>
+      <div class="metric"><label>累计收益</label><b id="m-pnl" class="num">--</b></div>
+      <div class="metric"><label>收益率</label><b id="m-ret" class="num">--</b></div>
+    </div>
+    <div class="actions">
+      <span class="status" id="market-status"><i class="led"></i><span>行情连接中</span></span>
+      <button class="ghost" id="btn-reset">重置账户</button>
+    </div>
+  </header>
+
+  <main>
+    <aside id="sidebar">
+      <div class="search-wrap">
+        <div class="search-box">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
+            <circle cx="7" cy="7" r="4.5"></circle><path d="M10.5 10.5 14 14"></path>
+          </svg>
+          <input id="search" type="text" placeholder="代码 / 名称 / 拼音" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="suggest" id="suggest"></div>
+      </div>
+      <div class="list-head"><span>自 选</span><span id="watch-count" class="num"></span></div>
+      <div id="watchlist"></div>
+    </aside>
+
+    <section id="center">
+      <div id="quote-head">
+        <div class="qh-name">
+          <div class="t"><span id="qh-title">加载中</span><span id="qh-code" class="num"></span></div>
+          <div class="sub" id="qh-sub">—</div>
+        </div>
+        <div class="qh-price">
+          <div class="p num" id="qh-price">--</div>
+          <div class="d num" id="qh-delta">--</div>
+        </div>
+        <div class="qh-grid">
+          <div><i>今开</i><b class="num" id="qh-open">--</b></div>
+          <div><i>最高</i><b class="num" id="qh-high">--</b></div>
+          <div><i>昨收</i><b class="num" id="qh-prev">--</b></div>
+          <div><i>最低</i><b class="num" id="qh-low">--</b></div>
+          <div><i>成交量</i><b class="num" id="qh-vol">--</b></div>
+          <div><i>成交额</i><b class="num" id="qh-amt">--</b></div>
+          <div><i>换手</i><b class="num" id="qh-turn">--</b></div>
+          <div><i>市值</i><b class="num" id="qh-mcap">--</b></div>
+        </div>
+      </div>
+
+      <div class="chart-bar">
+        <button class="chip active" data-period="minute">分时</button>
+        <button class="chip" data-period="day">日K</button>
+        <button class="chip" data-period="week">周K</button>
+        <button class="chip" data-period="month">月K</button>
+      </div>
+      <div class="chart-legend" id="chart-legend"></div>
+      <div id="chart-wrap"><canvas id="chart"></canvas></div>
+    </section>
+
+    <aside id="trade">
+      <div class="panel-title"><span>交 易</span><span id="trade-code" class="num"></span></div>
+      <div class="side-switch">
+        <button id="side-buy" class="on-buy">买入</button>
+        <button id="side-sell">卖出</button>
+      </div>
+
+      <div class="field">
+        <label>价格</label>
+        <div class="input-row">
+          <input id="in-price" type="text" inputmode="decimal" value="--">
+          <span class="unit">元</span>
+          <div class="stepper">
+            <button data-step="1" data-dir="1">▲</button>
+            <button data-step="1" data-dir="-1">▼</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>数量（股）</label>
+        <div class="input-row">
+          <input id="in-qty" type="text" inputmode="numeric" value="0">
+          <span class="unit" id="qty-lot">0 手</span>
+          <div class="stepper">
+            <button data-step="qty" data-dir="1">▲</button>
+            <button data-step="qty" data-dir="-1">▼</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="quick">
+        <button data-ratio="0.25">1/4</button>
+        <button data-ratio="0.3333">1/3</button>
+        <button data-ratio="0.5">1/2</button>
+        <button data-ratio="1">全部</button>
+      </div>
+
+      <div class="hint" id="order-hint"></div>
+      <button class="submit buy" id="btn-submit">买入</button>
+
+      <div class="divider"></div>
+      <div class="panel-title" style="padding-top:0"><span>持 仓</span><span id="hold-code"></span></div>
+      <div class="hold-mini">
+        <div class="row"><span>可卖数量</span><b class="num" id="h-avail">0</b></div>
+        <div class="row"><span>持仓数量</span><b class="num" id="h-qty">0</b></div>
+        <div class="row"><span>持仓成本</span><b class="num" id="h-cost">--</b></div>
+        <div class="row"><span>浮动盈亏</span><b class="num" id="h-pnl">--</b></div>
+      </div>
+    </aside>
+  </main>
+
+  <section id="bottom">
+    <div class="tabbar">
+      <button class="tab active" data-pane="positions">持仓<span class="cnt" id="cnt-pos"></span></button>
+      <button class="tab" data-pane="orders">委托<span class="cnt" id="cnt-ord"></span></button>
+      <button class="tab" data-pane="trades">成交<span class="cnt" id="cnt-trd"></span></button>
+      <button class="tab" data-pane="equity">资金曲线</button>
+      <span class="spacer"></span>
+      <span class="sum" id="tab-sum"></span>
+    </div>
+    <div class="panes">
+      <div class="pane active" id="pane-positions">
+        <table>
+          <thead><tr>
+            <th class="l">股票</th><th>持仓</th><th>可卖</th><th>成本</th><th>现价</th>
+            <th>市值</th><th>浮动盈亏</th><th>盈亏比例</th><th>今日</th><th>操作</th>
+          </tr></thead>
+          <tbody id="tb-pos"></tbody>
+        </table>
+      </div>
+      <div class="pane" id="pane-orders">
+        <table>
+          <thead><tr>
+            <th class="l">时间</th><th class="l">股票</th><th>方向</th><th>委托价</th><th>数量</th>
+            <th>状态</th><th>说明</th><th>操作</th>
+          </tr></thead>
+          <tbody id="tb-ord"></tbody>
+        </table>
+      </div>
+      <div class="pane" id="pane-trades">
+        <table>
+          <thead><tr>
+            <th class="l">时间</th><th class="l">股票</th><th>方向</th><th>成交价</th><th>数量</th>
+            <th>金额</th><th>费用</th><th>盈亏</th>
+          </tr></thead>
+          <tbody id="tb-trd"></tbody>
+        </table>
+      </div>
+      <div class="pane" id="pane-equity">
+        <canvas id="equity-canvas"></canvas>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div id="modal-mask">
+  <div class="modal">
+    <h3>重置模拟账户</h3>
+    <p>清空所有持仓、委托与成交记录，按新的初始资金重新开始。此操作不可撤销。</p>
+    <div class="field">
+      <label>初始资金（元）</label>
+      <div class="input-row"><input id="in-reset-cash" type="text" inputmode="numeric" value="1000000"></div>
+    </div>
+    <div class="btns">
+      <button id="btn-cancel-reset">取消</button>
+      <button class="primary" id="btn-confirm-reset">确认重置</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="core.js"></script>
+<script src="chart.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

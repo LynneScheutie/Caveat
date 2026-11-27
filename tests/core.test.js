@@ -1,0 +1,104 @@
+/* 交易核心逻辑离线测试：node tests/core.test.js */
+const C = require('../web/core.js');
+
+let pass = 0, fail = 0;
+function eq(actual, expect, label, tol = 1e-6) {
+  const ok = Math.abs(actual - expect) <= tol;
+  if (ok) { pass++; } else { fail++; console.log(`FAIL ${label}: got ${actual}, expect ${expect}`); }
+}
+function ok(cond, label) {
+  if (cond) pass++; else { fail++; console.log(`FAIL ${label}`); }
+}
+
+/* 1. 手续费 */
+const fb = C.fees('buy', 10, 1000);
+eq(fb.amount, 10000, '买入金额');
+eq(fb.commission, 5, '最低佣金 5 元');
+eq(fb.transfer, 0.1, '过户费 万0.1');
+eq(fb.stamp, 0, '买入无印花税');
+eq(fb.total, 5.1, '买入总费用');
+
+const fs = C.fees('sell', 10, 1000);
+eq(fs.stamp, 5, '卖出印花税 千0.5');
+eq(fs.total, 10.1, '卖出总费用');
+
+const big = C.fees('buy', 100, 10000);   // 100 万，佣金按万2.5 = 250
+eq(big.commission, 250, '大额佣金按费率');
+
+/* 2. 买入与 T+1 */
+let s = C.newState(1000000);
+eq(s.cash, 1000000, '初始资金');
+let err = C.checkOrder(s, 'buy', 'sh600519', 10, 1000);
+ok(err === null, '合法买单通过校验');
+
+const t = C.execute(s, 'buy', 'sh600519', '贵州茅台', 10, 1000);
+eq(t.amount, 10000, '成交金额');
+eq(s.cash, 989994.9, '买入后现金');
+eq(s.positions['sh600519'].qty, 1000, '持仓数量');
+eq(s.positions['sh600519'].available, 0, 'T+1 当日不可卖');
+eq(s.positions['sh600519'].cost, 10.005, '成本含费用');
+
+err = C.checkOrder(s, 'sell', 'sh600519', 11, 1000);
+ok(err !== null, '当日买入不可卖被拦截');
+
+ok(C.rollDay(s, '2099-01-01') === true, '跨日滚动生效');
+eq(s.positions['sh600519'].available, 1000, '次日全部可卖');
+
+/* 3. 卖出结算 */
+const before = s.cash;
+const ts = C.execute(s, 'sell', 'sh600519', '贵州茅台', 11, 1000);
+eq(s.cash, C.round2(before + 11000 - 10.61), '卖出后现金');
+eq(ts.realized, 984.39, '卖出实现盈亏');
+ok(!s.positions['sh600519'], '清仓后删除持仓');
+
+/* 4. 可买数量 */
+let s2 = C.newState(100000);
+const q = C.maxBuyQty(s2, 10);
+ok(q > 0 && q % 100 === 0, '可买数量为整手');
+ok(10 * q + C.fees('buy', 10, q).total <= s2.cash, '可买数量不超过资金承受力');
+
+/* 5. 限价单撮合 */
+let s3 = C.newState(100000);
+const r = C.placeLimit(s3, 'buy', 'sz000001', '平安银行', 10.0, 100);
+ok(!r.error && r.order.status === 'pending', '挂单成功');
+
+let filled = C.matchOrders(s3, { 'sz000001': { price: 10.5 } });
+eq(filled.length, 0, '价格未到不成交');
+
+filled = C.matchOrders(s3, { 'sz000001': { price: 9.98 } });
+eq(filled.length, 1, '价格到达后成交');
+eq(filled[0].trade.price, 10.0, '限价单按委托价成交');
+ok(s3.orders[0].status === 'filled', '委托状态为已成交');
+
+/* 6. 撤单 */
+let s4 = C.newState(100000);
+const r2 = C.placeLimit(s4, 'buy', 'sz000001', '平安银行', 9.0, 100);
+ok(C.cancelOrder(s4, r2.order.id), '撤单成功');
+ok(s4.orders[0].status === 'cancelled', '撤单状态');
+ok(!C.cancelOrder(s4, r2.order.id), '重复撤单失败');
+
+/* 7. 账户概览 */
+let s5 = C.newState(1000000);
+C.execute(s5, 'buy', 'sh600519', '贵州茅台', 100, 1000);
+const p = C.portfolio(s5, { 'sh600519': { price: 110 } });
+eq(p.marketValue, 110000, '持仓市值');
+eq(p.total, C.round2(s5.cash + 110000), '总资产 = 现金 + 市值');
+eq(p.floatPnl, C.round2(110000 - s5.positions['sh600519'].cost * 1000), '浮动盈亏');
+ok(p.returnPct !== 0, '收益率有值');
+
+/* 8. 资金曲线打点节流 */
+let s6 = C.newState(100000);
+ok(C.recordEquity(s6, 100000, true), '强制打点');
+ok(!C.recordEquity(s6, 100100, false), '60 秒内不重复打点');
+eq(s6.equity.length, 1, '资金曲线点数');
+
+/* 9. 交易时段 */
+const morning = new Date(2026, 10, 27, 10, 0);   // 周五
+ok(C.marketPhase(morning).open, '周五 10:00 开市');
+const noon = new Date(2026, 10, 27, 12, 0);
+ok(!C.marketPhase(noon).open, '午间休市');
+const weekend = new Date(2026, 10, 28, 10, 0);   // 周六
+ok(!C.marketPhase(weekend).open, '周末休市');
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
