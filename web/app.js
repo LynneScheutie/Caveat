@@ -4,6 +4,7 @@
 
   var Core = window.SimCore;
   var F = window.SimChart;
+  var V = window.VirtualMarket;
   var $ = function (id) { return document.getElementById(id); };
 
   /* 把 JS 错误写进宿主日志，便于无控制台时排查 */
@@ -80,20 +81,34 @@
 
   var api = {
     quotes: function (codes) {
-      if (hasNative) return callNative('quotes', { codes: codes });
-      return browserFetchQuotes(codes);
+      var vcodes = codes.filter(function (c) { return V.has(c); });
+      var rcodes = codes.filter(function (c) { return !V.has(c); });
+      var vquotes = vcodes.map(function (c) { return V.quote(c); });
+      if (!rcodes.length) return Promise.resolve(vquotes);
+      var real = hasNative
+        ? callNative('quotes', { codes: rcodes })
+        : browserFetchQuotes(rcodes);
+      return real.then(function (arr) { return vquotes.concat(arr); })
+        .catch(function (err) {
+          if (vquotes.length) return vquotes;   // 真实行情挂了也不影响虚拟标的
+          throw err;
+        });
     },
     kline: function (code, period, count) {
+      if (V.has(code)) return Promise.resolve(V.kline(period, count || 300));
       if (hasNative) return callNative('kline', { code: code, period: period, count: count || 260 });
       return browserFetchKline(code, period, count || 260);
     },
     minute: function (code) {
+      if (V.has(code)) return Promise.resolve(V.minute());
       if (hasNative) return callNative('minute', { code: code });
       return browserFetchMinute(code);
     },
     search: function (kw) {
-      if (hasNative) return callNative('search', { kw: kw });
-      return browserSearch(kw);
+      var v = V.search(kw);
+      var real = hasNative ? callNative('search', { kw: kw }) : browserSearch(kw);
+      return real.then(function (list) { return v.concat(list); })
+        .catch(function () { return v; });
     },
     load: function () {
       if (hasNative) return callNative('store.load', {});
@@ -228,9 +243,9 @@
       var q = quoteMap[code];
       var c = q ? cls(q.changePct) : 'flat';
       html += '<div class="wrow' + (code === current ? ' active' : '') + '" data-code="' + code + '">' +
-        '<div class="nm">' + (q ? q.name : code) + '</div>' +
+        '<div class="nm">' + (q ? q.name : code) + (V.has(code) ? '<em class="vtag">虚拟</em>' : '') + '</div>' +
         '<div class="px num ' + c + '">' + (q ? q.price.toFixed(2) : '--') + '</div>' +
-        '<div class="cd">' + code + '</div>' +
+        '<div class="cd">' + (V.has(code) ? 'AURORA' : code) + '</div>' +
         '<div class="pct num ' + c + '">' + (q ? pct(q.changePct) : '--') + '</div>' +
         '<div class="del" data-del="' + code + '">×</div>' +
         '</div>';
@@ -247,6 +262,7 @@
       $('qh-title').textContent = current || '—';
       $('qh-code').textContent = '';
       $('qh-sub').textContent = '—';
+      $('qh-badge').style.display = 'none';
       $('qh-price').textContent = '--';
       $('qh-delta').textContent = '--';
       return;
@@ -254,7 +270,12 @@
     $('qh-title').textContent = q.name;
     $('qh-code').textContent = q.code.toUpperCase();
     var phase = Core.marketPhase();
-    $('qh-sub').textContent = (q.time ? q.time.slice(8, 10) + ':' + q.time.slice(10, 12) + ':' + q.time.slice(12, 14) + ' · ' : '') + phase.label;
+    var stamp = q.time ? q.time.slice(8, 10) + ':' + q.time.slice(10, 12) + ':' + q.time.slice(12, 14) + ' · ' : '';
+    var isV = V.has(current);
+    var badge = $('qh-badge');
+    badge.style.display = isV ? '' : 'none';
+    if (isV) badge.title = '虚拟标的：不存在的公司，价格由 Anthropic 融资估值轨迹折算生成';
+    $('qh-sub').textContent = (isV ? '参考 Anthropic 估值轨迹 · ' : '') + phase.label;
 
     var priceEl = $('qh-price');
     priceEl.textContent = q.price.toFixed(2);
@@ -613,7 +634,8 @@
       return;
     }
     box.innerHTML = list.map(function (r, i) {
-      return '<div class="item" data-i="' + i + '"><span class="nm">' + r.name + '</span><span class="cd">' + r.code.toUpperCase() + '</span></div>';
+      var tag = V.has(r.code) ? 'AURORA · 虚拟' : r.code.toUpperCase();
+      return '<div class="item" data-i="' + i + '"><span class="nm">' + r.name + '</span><span class="cd">' + tag + '</span></div>';
     }).join('');
     box.classList.add('open');
   }
@@ -788,6 +810,12 @@
     }
     if (!Array.isArray(state.watchlist) || !state.watchlist.length) {
       state.watchlist = ['sh600519', 'sz000858', 'sz300750', 'sh601318', 'sz002594', 'sh510300'];
+    }
+    // 老账户补上虚拟标的（只补一次，用户手动删掉后不再强塞）
+    if (!state.auroraAdded) {
+      if (state.watchlist.indexOf(V.META.code) === -1) state.watchlist.unshift(V.META.code);
+      state.auroraAdded = true;
+      save();
     }
     Core.rollDay(state);
 

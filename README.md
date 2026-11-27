@@ -17,6 +17,7 @@ macOS 原生独立窗口的 A 股模拟交易器：Swift + WKWebView 外壳，�
 - **记录**：持仓、委托、成交三张表 + 资金曲线（每分钟或每次成交打点）
 - **本地持久化**：`~/Library/Application Support/StockSim/account.json`，关掉重开接着玩
 - **可重置**：任意初始资金（≥ 1 万元）重开一局
+- **虚拟标的 QuotOS Aurora**：一家虚构的 AI 公司，走势按 Anthropic 真实融资估值轨迹折算，可在模拟盘里买卖（详见下文）
 
 ## 构建
 
@@ -24,7 +25,8 @@ macOS 原生独立窗口的 A 股模拟交易器：Swift + WKWebView 外壳，�
 ./build.sh            # 只构建到 build/StockSim.app
 ./build.sh --run      # 构建 + 安装到 /Applications + 启动
 ./build.sh --install  # 构建 + 安装
-node tests/core.test.js   # 交易逻辑单元测试（41 项）
+node tests/core.test.js      # 交易逻辑单元测试（41 项）
+node tests/virtual.test.js   # 虚拟标的行情自检（29 项）
 ```
 
 要求：macOS 13+ / Apple Silicon、Xcode Command Line Tools（`swiftc`）、Pillow（仅用于生成图标，缺失会自动跳过）。
@@ -61,10 +63,36 @@ StockSim/
 │   ├── index.html
 │   ├── style.css            # 深色、表格数字对齐、红涨绿跌
 │   ├── chart.js             # Canvas 自绘 K 线 / 分时 / 资金曲线
+│   ├── virtual.js           # 虚拟标的 QuotOS Aurora 的合成行情
 │   ├── core.js              # 纯函数交易核心（手续费、T+1、撮合、估值）
 │   └── app.js               # 界面、轮询、下单、持久化
-└── tests/core.test.js
+└── tests/
+    ├── core.test.js
+    └── virtual.test.js
 ```
+
+## 虚拟标的：QuotOS Aurora
+
+`vqAURORA`（自选第一条，带「虚拟」标签，搜索 `aurora` / `极光` 也能找到）是一家不存在的 AI 公司，
+它的股价把 Anthropic 的真实融资估值轨迹按人民币折算后套了上去：
+
+| 时间 | 轮次 | 估值 | 折算股价 |
+| --- | --- | --- | --- |
+| 2023-05 | C 轮 | 41 亿美元 | 9.84 元 |
+| 2024-03 | D 轮 | 184 亿美元 | 33.10 元 |
+| 2025-03 | E 轮 | 615 亿美元 | 80.50 元 |
+| 2025-09 | F 轮 | 1830 亿美元 | 175.70 元 |
+| 2026-02 | G 轮 | 3800 亿美元 | 273.60 元 |
+| 2026-05 | H 轮 | 9650 亿美元 | 534.50 元 |
+| 2026-11-19 | IPO | 1.5 万亿美元 | 发行价 600 / 开盘 800 / 收盘 700 |
+| 2026-11-24 | — | — | 592 元，跌破发行价 |
+
+做法：轮次之间用**对数空间布朗桥**插值（锚点当日收盘价精确落位，两端不漂移），
+再叠加按日期播种的噪声生成 OHLC 与成交量；当日盘中由一条 241 点的确定性曲线驱动，
+每 3 秒取一个 tick 做 ±0.09% 的抖动。因此**同一天任何人打开看到的 K 线完全一致**，只有当日分时在动。
+
+它和真实股票享受同一套规则：100 股一手、佣金/过户费/印花税、T+1、限价委托与撮合。
+虚构标的，纯属练习与玩梗，不对应任何真实公司或证券。
 
 ## 为什么没有直接套用现成开源项目
 

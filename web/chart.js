@@ -24,6 +24,7 @@
 
   function fmtVol(v) {
     if (!(v > 0)) return '--';
+    if (v >= 1e12) return (v / 1e12).toFixed(2) + '万亿';
     if (v >= 1e8) return (v / 1e8).toFixed(2) + '亿';
     if (v >= 1e4) return (v / 1e4).toFixed(2) + '万';
     return v.toFixed(0);
