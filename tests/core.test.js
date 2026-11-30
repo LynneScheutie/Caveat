@@ -70,6 +70,31 @@ eq(filled.length, 1, '价格到达后成交');
 eq(filled[0].trade.price, 10.0, '限价单按委托价成交');
 ok(s3.orders[0].status === 'filled', '委托状态为已成交');
 
+/* 5b. 排队撮合：仅触及不成交，穿越才成交，且部分成交 */
+let s7 = C.newState(1000000);
+const r7 = C.placeLimit(s7, 'buy', 'sz000001', '平安银行', 10.0, 1000);
+ok(!r7.error, '大额挂单成功');
+eq(C.matchOrders(s7, { 'sz000001': { price: 10.0 } }).length, 0, '价格仅触及不成交（排队）');
+const half = C.matchOrders(s7, { 'sz000001': { price: 9.99 } });
+eq(half.length, 1, '穿越后部分成交');
+eq(half[0].trade.qty, 500, '首轮成交剩余量的一半');
+ok(s7.orders[0].status === 'partial', '委托状态为部分成交');
+eq(s7.orders[0].filled, 500, '累计成交 500 股');
+const rest = C.matchOrders(s7, { 'sz000001': { price: 9.99 } });
+eq(rest[0].trade.qty, 200, '第二轮继续成交（250 股向下取整到 200）');
+
+/* 5c. 滑点：买入向上取整、卖出向下取整，永远对交易者不利 */
+eq(C.marketFill('buy', 10), 10.01, '买入滑点向上取整');
+eq(C.marketFill('sell', 10), 9.99, '卖出滑点向下取整');
+eq(C.marketFill('buy', 10.5), 10.52, '买入滑点保留到分');
+ok(C.marketFill('buy', 10) > 10 && C.marketFill('sell', 10) < 10, '滑点方向始终不利');
+
+/* 5d. 涨跌停校验 */
+let s8 = C.newState(100000);
+ok(C.checkOrder(s8, 'buy', 'sz000001', 11, 100, { limitUp: 10.5 }) !== null, '高于涨停价被拦截');
+ok(C.checkOrder(s8, 'sell', 'sz000001', 8, 100, { limitDown: 9.0 }) !== null, '低于跌停价被拦截');
+ok(C.checkOrder(s8, 'buy', 'sz000001', 10.4, 100, { limitUp: 10.5 }) === null, '涨停价内可挂单');
+
 /* 6. 撤单 */
 let s4 = C.newState(100000);
 const r2 = C.placeLimit(s4, 'buy', 'sz000001', '平安银行', 9.0, 100);

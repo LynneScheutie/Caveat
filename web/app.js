@@ -228,7 +228,7 @@
     rt.className = 'num ' + cls(p.returnPct);
 
     $('cnt-pos').textContent = p.positions.length ? p.positions.length : '';
-    $('cnt-ord').textContent = state.orders.filter(function (o) { return o.status === 'pending'; }).length || '';
+    $('cnt-ord').textContent = state.orders.filter(activeOrder).length || '';
     $('cnt-trd').textContent = state.trades.length ? state.trades.length : '';
 
     $('hold-code').textContent = '';
@@ -385,7 +385,8 @@
     if (qty % Core.CFG.lotSize !== 0) return toast('数量必须是 ' + Core.CFG.lotSize + ' 股的整数倍');
 
     var name = q ? q.name : current;
-    var err = Core.checkOrder(state, side, current, price, qty);
+    var limits = { limitUp: q && q.limitUp, limitDown: q && q.limitDown };
+    var err = Core.checkOrder(state, side, current, price, qty, limits);
     if (err) return toast(err);
 
     Core.rollDay(state);
@@ -394,9 +395,10 @@
       ((side === 'buy' && price >= q.price - 1e-9) || (side === 'sell' && price <= q.price + 1e-9));
 
     if (crossable) {
-      var fillPrice = q.price;
-      // 以现价成交时再核一次（价格变动可能让资金不够）
-      var err2 = Core.checkOrder(state, side, current, fillPrice, qty);
+      // 现价成交：按最新价朝不利方向吃 0.1% 滑点（买高卖低）
+      var fillPrice = Core.marketFill(side, q.price);
+      // 以滑点后的成交价再核一次（资金不够就退回挂单）
+      var err2 = Core.checkOrder(state, side, current, fillPrice, qty, limits);
       if (err2) return toast(err2);
       var t = Core.execute(state, side, current, name, fillPrice, qty);
       if (!t) return toast('成交失败');
@@ -404,8 +406,8 @@
       save(); equityDirty = true;
       renderAll();
       toast(side === 'buy'
-        ? '买入成交 ' + qty + ' 股 @ ' + fillPrice.toFixed(2)
-        : '卖出成交 ' + qty + ' 股 @ ' + fillPrice.toFixed(2) + '，盈亏 ' + (t.realized >= 0 ? '+' : '') + t.realized.toFixed(2));
+        ? '买入成交 ' + qty + ' 股 @ ' + fillPrice.toFixed(2) + '（含 0.1% 滑点）'
+        : '卖出成交 ' + qty + ' 股 @ ' + fillPrice.toFixed(2) + '（含 0.1% 滑点），盈亏 ' + (t.realized >= 0 ? '+' : '') + t.realized.toFixed(2));
     } else {
       var r = Core.placeLimit(state, side, current, name, price, qty);
       if (r.error) return toast(r.error);
@@ -414,6 +416,8 @@
       toast('已挂单：' + (side === 'buy' ? '买入' : '卖出') + ' ' + qty + ' 股 @ ' + price.toFixed(2));
     }
   }
+
+  function activeOrder(o) { return o.status === 'pending' || o.status === 'partial'; }
 
   /* ── 底部表格 ─────────────────────────── */
   function renderPositions(p) {
@@ -444,7 +448,7 @@
       tb.innerHTML = '<tr><td colspan="8"><div class="empty-state" style="height:110px">暂无委托记录</div></td></tr>';
       return;
     }
-    var statusText = { pending: '待成交', filled: '已成交', cancelled: '已撤单', failed: '废单' };
+    var statusText = { pending: '待成交', partial: '部分成交', filled: '已成交', cancelled: '已撤单', failed: '废单' };
     tb.innerHTML = state.orders.slice(0, 120).map(function (o) {
       return '<tr>' +
         '<td class="l">' + shortTime(o.time) + '</td>' +
@@ -454,7 +458,7 @@
         '<td>' + o.qty + '</td>' +
         '<td><span class="pill ' + o.status + '">' + (statusText[o.status] || o.status) + '</span></td>' +
         '<td class="l" style="color:var(--text-3);font-size:11px">' + (o.note || '') + '</td>' +
-        '<td>' + (o.status === 'pending' ? '<span class="link" data-cancel="' + o.id + '">撤单</span>' : '') + '</td>' +
+        '<td>' + (activeOrder(o) ? '<span class="link" data-cancel="' + o.id + '">撤单</span>' : '') + '</td>' +
         '</tr>';
     }).join('');
   }
@@ -493,7 +497,20 @@
     var st = $('market-status');
     st.className = 'status' + (phase.open ? ' live' : '');
     st.querySelector('span').textContent = phase.open ? '交易中' : phase.label;
-    $('tab-sum').textContent = '初始资金 ' + money(state.initialCash, 0) + ' 元 · 费用：佣金万2.5(最低5元) + 印花税千0.5(卖出)';
+    $('tab-sum').textContent = '初始资金 ' + money(state.initialCash, 0) + ' 元 · 费用：佣金万2.5(最低5元) + 印花税千0.5(卖出) + 滑点0.1%';
+    chart.setOverlay(buildOverlay());
+  }
+
+  /* 图表叠加层：当前标的的持仓成本线与成交点 */
+  function buildOverlay() {
+    if (!current) return null;
+    var pos = state.positions[current];
+    var marks = state.trades
+      .filter(function (t) { return t.code === current; })
+      .slice(0, 60)
+      .map(function (t) { return { time: t.time, price: t.price, side: t.side }; });
+    if (!pos && !marks.length) return null;
+    return { cost: pos ? pos.cost : 0, qty: pos ? pos.qty : 0, trades: marks };
   }
 
   /* ── 资金曲线 ─────────────────────────── */
@@ -514,19 +531,19 @@
       Object.keys(state.positions).forEach(function (c) { codes[c] = 1; });
       if (current) codes[current] = 1;
       var list = Object.keys(codes);
-      if (state.orders.some(function (o) { return o.status === 'pending'; })) {
-        state.orders.forEach(function (o) { if (o.status === 'pending') codes[o.code] = 1; });
+      if (state.orders.some(activeOrder)) {
+        state.orders.forEach(function (o) { if (activeOrder(o)) codes[o.code] = 1; });
         list = Object.keys(codes);
       }
       if (!list.length) { polling = false; return; }
       var arr = await api.quotes(list);
       arr.forEach(function (q) { quoteMap[q.code] = q; });
 
-      if (state.orders.some(function (o) { return o.status === 'pending'; })) {
+      if (state.orders.some(activeOrder)) {
         var filled = Core.matchOrders(state, quoteMap, {});
         if (filled.length) {
           filled.forEach(function (f) {
-            toast('委托成交：' + (f.trade.side === 'buy' ? '买入' : '卖出') + ' ' + f.trade.name + ' ' + f.trade.qty + ' 股 @ ' + f.trade.price.toFixed(2));
+            toast('委托成交：' + (f.trade.side === 'buy' ? '买入' : '卖出') + ' ' + f.trade.name + ' ' + f.trade.qty + ' 股 @ ' + f.trade.price.toFixed(2) + (f.order.status === 'partial' ? '（部分成交，剩余仍在排队）' : ''));
           });
           save();
           equityDirty = true;

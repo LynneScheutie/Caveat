@@ -8,7 +8,9 @@
     transferRate: 0.00001,     // 过户费 万0.1（双向）
     stampRate: 0.0005,         // 印花税 千0.5（仅卖出）
     lotSize: 100,              // 一手 100 股
-    initialCash: 1000000
+    initialCash: 1000000,
+    slippage: 0.001,           // 现价成交滑点 0.1%（买入向上、卖出向下，永远对你不利）
+    fillRatio: 0.5             // 限价单每轮最多成交剩余量的 50%（排队 / 部分成交）
   };
 
   function round2(n) { return Math.round((n + Number.EPSILON) * 100) / 100; }
@@ -38,6 +40,14 @@
       stamp: round2(stamp),
       total: round2(commission + transfer + stamp)
     };
+  }
+
+  /** 现价成交价：按最新价朝不利方向吃 0.1% 滑点，取整到分 */
+  function marketFill(side, price) {
+    if (!(price > 0)) return 0;
+    var p = side === 'buy' ? price * (1 + CFG.slippage) : price * (1 - CFG.slippage);
+    if (side === 'buy') return Math.max(0.01, Math.ceil(p * 100) / 100);
+    return Math.max(0.01, Math.floor(p * 100) / 100);
   }
 
   function todayKey(d) {
@@ -98,10 +108,17 @@
     return p ? p.available : 0;
   }
 
-  /** 下单前校验，返回 null 表示通过 */
-  function checkOrder(state, side, code, price, qty) {
+  /** 下单前校验，返回 null 表示通过。opts 可带 limitUp / limitDown 做涨跌停校验 */
+  function checkOrder(state, side, code, price, qty, opts) {
+    var o = opts || {};
     if (!(price > 0)) return '价格无效';
     if (!(qty > 0) || qty % CFG.lotSize !== 0) return '数量必须是 ' + CFG.lotSize + ' 的整数倍';
+    if (o.limitUp > 0 && side === 'buy' && price > o.limitUp + 1e-9) {
+      return '买入价不能高于涨停价 ' + round2(o.limitUp).toFixed(2) + ' 元';
+    }
+    if (o.limitDown > 0 && side === 'sell' && price < o.limitDown - 1e-9) {
+      return '卖出价不能低于跌停价 ' + round2(o.limitDown).toFixed(2) + ' 元';
+    }
     if (side === 'buy') {
       var need = round2(price * qty) + fees('buy', price, qty).total;
       if (need > state.cash + 1e-6) return '可用资金不足（需 ' + need.toFixed(2) + ' 元）';
@@ -167,36 +184,54 @@
     return { order: order };
   }
 
-  /** 用最新行情撮合未成交的限价单，返回成交列表 */
+  /**
+   * 用最新行情撮合未成交的限价单。
+   * 排队模型：最新价必须「严格穿过」委托价才轮到成交（仅触及不算，前面还有人在排队），
+   * 且每轮只成交剩余量的一半（不足一手按一手），剩下的下一轮再排队。
+   */
   function matchOrders(state, quoteMap, opts) {
     var filled = [];
     var o = opts || {};
     for (var i = state.orders.length - 1; i >= 0; i--) {
       var ord = state.orders[i];
-      if (ord.status !== 'pending') continue;
+      if (ord.status !== 'pending' && ord.status !== 'partial') continue;
       var q = quoteMap && quoteMap[ord.code];
       if (!q || !(q.price > 0)) continue;
-      var hit = ord.side === 'buy' ? q.price <= ord.price + 1e-9 : q.price >= ord.price - 1e-9;
-      if (!hit) continue;
-      var err = checkOrder(state, ord.side, ord.code, ord.price, ord.qty);
+      var crossed = ord.side === 'buy'
+        ? q.price < ord.price - 1e-9
+        : q.price > ord.price + 1e-9;
+      if (!crossed) continue;
+
+      var remain = ord.qty - (ord.filled || 0);
+      if (remain <= 0) continue;
+      var step = Math.floor(remain * CFG.fillRatio / CFG.lotSize) * CFG.lotSize;
+      if (step <= 0) step = Math.min(remain, CFG.lotSize);
+
+      var err = checkOrder(state, ord.side, ord.code, ord.price, step);
+      while (err && step > CFG.lotSize) {          // 资金 / 可卖不足时逐手缩小
+        step -= CFG.lotSize;
+        err = checkOrder(state, ord.side, ord.code, ord.price, step);
+      }
       if (err) {
         ord.status = 'failed';
         ord.note = err;
         continue;
       }
-      var t = execute(state, ord.side, ord.code, ord.name, ord.price, ord.qty, { fromOrder: ord.id });
-      ord.status = 'filled';
-      ord.filled = ord.qty;
+
+      var t = execute(state, ord.side, ord.code, ord.name, ord.price, step, { fromOrder: ord.id });
+      if (!t) continue;
+      ord.filled = (ord.filled || 0) + step;
+      ord.status = ord.filled >= ord.qty ? 'filled' : 'partial';
       ord.filledAt = new Date().toISOString();
-      ord.tradeId = t && t.id;
-      if (t) filled.push({ order: ord, trade: t });
+      ord.tradeId = t.id;
+      filled.push({ order: ord, trade: t });
     }
     return filled;
   }
 
   function cancelOrder(state, id) {
     for (var i = 0; i < state.orders.length; i++) {
-      if (state.orders[i].id === id && state.orders[i].status === 'pending') {
+      if (state.orders[i].id === id && (state.orders[i].status === 'pending' || state.orders[i].status === 'partial')) {
         state.orders[i].status = 'cancelled';
         return true;
       }
@@ -264,6 +299,7 @@
     CFG: CFG,
     round2: round2,
     tick: tick,
+    marketFill: marketFill,
     fees: fees,
     todayKey: todayKey,
     newState: newState,

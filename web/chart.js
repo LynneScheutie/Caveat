@@ -50,6 +50,7 @@
     this.prevClose = 0;
     this.view = { count: 110, offset: 0 };
     this.hover = -1;
+    this.overlay = null;
     this.drag = null;
     this.dpr = window.devicePixelRatio || 1;
     this._bind();
@@ -178,6 +179,66 @@
     this._updateLegend();
   };
 
+
+  /** 叠加层：持仓成本线 + 成交点（买卖标记） */
+  Chart.prototype.setOverlay = function (o) {
+    this.overlay = o || null;
+    this.render();
+  };
+
+  /** 把成交时间折算成分时图的第几个点（0~240，跳过午休） */
+  function minuteIndex(iso) {
+    var d = new Date(iso);
+    var mins = d.getHours() * 60 + d.getMinutes();
+    if (mins < 570 || mins > 900) return -1;
+    var m = mins >= 780 ? mins - 90 : mins;
+    return Math.max(0, Math.min(240, m - 570));
+  }
+
+  function sameDay(iso, ymd) {
+    var d = new Date(iso);
+    var p2 = function (x) { return x < 10 ? '0' + x : x; };
+    return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) === ymd;
+  }
+
+  /** 画成本虚线（带标签） */
+  function costLine(ctx, rect, y, cost, qty) {
+    if (!(cost > 0) || y < rect.y - 1 || y > rect.y + rect.h + 1) return;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(231,193,74,0.85)';
+    ctx.setLineDash([5, 4]);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(rect.x, y); ctx.lineTo(rect.x + rect.w, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    var label = '成本 ' + fmt(cost, 3);
+    ctx.font = '10px -apple-system, "PingFang SC"';
+    var w = ctx.measureText(label).width + 10;
+    var lx = rect.x + 8;
+    ctx.fillStyle = 'rgba(231,193,74,0.16)';
+    ctx.fillRect(lx, y - 8, w, 15);
+    ctx.fillStyle = 'rgba(231,193,74,0.95)';
+    ctx.textAlign = 'left';
+    ctx.fillText(label, lx + 5, y + 3.5);
+    ctx.restore();
+  }
+
+  /** 画买卖标记：买入红色上三角，卖出绿色下三角 */
+  function tradeMark(ctx, x, y, side) {
+    ctx.save();
+    ctx.fillStyle = side === 'buy' ? '#e5484d' : '#2fa36b';
+    ctx.beginPath();
+    if (side === 'buy') {
+      ctx.moveTo(x, y - 4); ctx.lineTo(x - 4.5, y + 4); ctx.lineTo(x + 4.5, y + 4);
+    } else {
+      ctx.moveTo(x, y + 4); ctx.lineTo(x - 4.5, y - 4); ctx.lineTo(x + 4.5, y - 4);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
   Chart.prototype._drawPlaceholder = function (text) {
     var ctx = this.ctx;
     ctx.fillStyle = C.axis;
@@ -297,6 +358,28 @@
       ctx.stroke();
     }
     line(m5, C.ma5); line(m10, C.ma10); line(m20, C.ma20);
+
+    // 叠加层：成本线 + 成交点（日 K 按日期对位，周/月不画标记）
+    if (this.overlay) {
+      var ov2 = this.overlay;
+      if (ov2.cost > 0) costLine(ctx, priceRect, yOf(ov2.cost), ov2.cost, ov2.qty);
+      var byDate = {};
+      (ov2.trades || []).forEach(function (t) {
+        var d = new Date(t.time);
+        var pad2 = function (x) { return x < 10 ? '0' + x : x; };
+        var key = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+        (byDate[key] = byDate[key] || []).push(t);
+      });
+      for (var mk = start; mk < end; mk++) {
+        var list = byDate[cs[mk].t];
+        if (!list) continue;
+        var bx = xOf(mk);
+        list.slice(-4).forEach(function (t, ix) {
+          var my = yOf(t.price) + (t.side === 'buy' ? -8 - ix * 8 : 8 + ix * 8);
+          tradeMark(ctx, bx, Math.max(priceRect.y + 4, Math.min(priceRect.y + priceRect.h - 4, my)), t.side);
+        });
+      }
+    }
 
     // 十字光标
     if (this.hover >= start && this.hover < end) {
@@ -425,6 +508,22 @@
       if (!on) { ctx.moveTo(xOf(i), yOf(p.avg)); on = true; } else ctx.lineTo(xOf(i), yOf(p.avg));
     });
     ctx.stroke();
+
+    // 叠加层：成本线 + 今日成交点
+    if (this.overlay) {
+      var ov = this.overlay;
+      if (ov.cost > 0) costLine(ctx, priceRect, yOf(ov.cost), ov.cost, ov.qty);
+      var today = new Date();
+      var todayKey2 = today.getFullYear() + '-' +
+        (today.getMonth() + 1 < 10 ? '0' : '') + (today.getMonth() + 1) + '-' +
+        (today.getDate() < 10 ? '0' : '') + today.getDate();
+      (ov.trades || []).forEach(function (t) {
+        if (!sameDay(t.time, todayKey2)) return;
+        var idx = minuteIndex(t.time);
+        if (idx < 0) return;
+        tradeMark(ctx, xOf(idx), yOf(t.price), t.side);
+      });
+    }
 
     if (this.hover >= 0 && this.hover < pts.length) {
       var p = pts[this.hover];
