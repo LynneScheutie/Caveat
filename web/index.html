@@ -200,6 +200,23 @@
   </div>
 </div>
 
+<div id="modal-over">
+  <div class="modal over-card">
+    <h3>强制平仓 · 本局结束</h3>
+    <p id="ov-reason">维持担保比例跌破追保线，券商已把持仓全部卖出。</p>
+    <div class="settle">
+      <div class="row"><span>本金</span><b id="ov-principal">--</b></div>
+      <div class="row"><span>触发时担保比例</span><b id="ov-ratio" class="down">--</b></div>
+      <div class="row"><span>强平后净资产</span><b id="ov-net">--</b></div>
+      <div class="row"><span>存活</span><b id="ov-days">--</b></div>
+    </div>
+    <p class="over-note" id="ov-note"></p>
+    <div class="btns">
+      <button class="primary" id="btn-over-restart">重新开局</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast"></div>
 
 <script src="core.js"></script>

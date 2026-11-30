@@ -225,7 +225,8 @@
   function renderAccount() {
     var p = Core.portfolio(state, quoteMap);
     $('m-total').textContent = money(p.total);
-    $('m-cash').textContent = money(p.cash);
+    $('m-cash').textContent = state.over ? '已冻结' : money(p.cash);
+    $('m-cash').className = 'num' + (state.over ? ' flat' : '');
     $('m-mv').textContent = money(p.marketValue);
 
     var fl = $('m-float');
@@ -245,7 +246,10 @@
     db.className = 'num' + (p.debt > 0 ? ' flat' : '');
 
     var rk = $('m-risk');
-    if (p.debt > 0) {
+    if (state.over) {
+      rk.textContent = '已强平';
+      rk.className = 'num down';
+    } else if (p.debt > 0) {
       var ratio = p.marginRatio;
       rk.textContent = (ratio * 100).toFixed(0) + '%';
       rk.className = 'num ' + (ratio < CFG().marginCall ? 'down' : ratio < CFG().marginWarn ? 'warn' : 'flat');
@@ -407,6 +411,7 @@
   }
 
   function submitOrder() {
+    if (state.over) return toast('本局已强制平仓结束，点右上角「重置账户」重新开局');
     var q = quoteMap[current];
     if (!current) return toast('先选一只股票');
     var price = parseFloat($('in-price').value);
@@ -414,13 +419,6 @@
     if (!(price > 0)) return toast('请输入有效价格');
     if (!(qty > 0)) return toast('请输入数量');
     if (qty % Core.CFG.lotSize !== 0) return toast('数量必须是 ' + Core.CFG.lotSize + ' 股的整数倍');
-
-    if (side === 'buy' && state.debt > 0) {
-      var pf = Core.portfolio(state, quoteMap);
-      if (pf.marginRatio > 0 && pf.marginRatio < Core.CFG.marginCall) {
-        return toast('维持担保比例 ' + (pf.marginRatio * 100).toFixed(0) + '%，低于 130%，券商风控禁止买入');
-      }
-    }
 
     var name = q ? q.name : current;
     var limits = { limitUp: q && q.limitUp, limitDown: q && q.limitDown };
@@ -558,6 +556,48 @@
     F.drawEquity($('equity-canvas'), state.equity, state.initialCash);
   }
 
+  /* ── 强平与结算 ───────────────────────── */
+  function showGameOver(res) {
+    var ov = state.over || {};
+    var days = 1;
+    if (ov.since) days = Math.max(1, Math.ceil((Date.now() - Date.parse(ov.since)) / 86400000));
+    $('ov-principal').textContent = '约 ' + wan(ov.principal);
+    $('ov-ratio').textContent = ov.ratio ? (ov.ratio * 100).toFixed(1) + '%' : '--';
+    $('ov-days').textContent = days + ' 天';
+    var warnPct = (Core.CFG.marginCall * 100).toFixed(0);
+    $('ov-reason').innerHTML = '维持担保比例跌到 <b class="down">' +
+      (ov.ratio ? (ov.ratio * 100).toFixed(1) + '%' : '--') +
+      '</b>，跌破 ' + warnPct + '% 的平仓线，配资方把持仓全部卖出，这一局到此为止。';
+
+    var net = res.net;
+    if (net > 0) {
+      $('ov-net').textContent = '约 ' + wan(net);
+      $('ov-net').className = 'down';
+      $('ov-note').textContent = '本金亏掉 ' +
+        Math.round((1 - net / (ov.principal || 1)) * 100) + '%。剩下的这点钱归你，但这一局结束了——' +
+        '杠杆没有让你变富，只是把亏损压缩进了更短的时间。';
+    } else {
+      $('ov-net').textContent = '穿仓 约 ' + wan(ov.shortfall || 0);
+      $('ov-net').className = 'down';
+      $('ov-note').textContent = '本金全部亏光，还倒欠券商约 ' + wan(ov.shortfall || 0) +
+        '。现实里这笔钱是要还的：券商强平不代表你的债消失。';
+    }
+    $('modal-over').classList.add('open');
+  }
+
+  function checkMarginCall() {
+    if (state.over || !(state.debt > 0)) return false;
+    var chk = Core.portfolio(state, quoteMap);
+    if (!(chk.marginRatio > 0) || chk.marginRatio >= Core.CFG.marginCall) return false;
+    var res = Core.forceLiquidate(state, quoteMap, chk.marginRatio);
+    Core.recordEquity(state, Core.portfolio(state, quoteMap).total, true);
+    save();
+    renderAll();
+    drawEquityPane();
+    showGameOver(res);
+    return true;
+  }
+
   /* ── 行情轮询与撮合 ───────────────────── */
   var polling = false;
 
@@ -578,6 +618,8 @@
       if (!list.length) { polling = false; return; }
       var arr = await api.quotes(list);
       arr.forEach(function (q) { quoteMap[q.code] = q; });
+
+      if (checkMarginCall()) { polling = false; return; }
 
       if (state.orders.some(activeOrder)) {
         var filled = Core.matchOrders(state, quoteMap, {});
@@ -875,6 +917,10 @@
       $('modal-mask').classList.add('open');
     });
     $('btn-cancel-reset').addEventListener('click', function () { $('modal-mask').classList.remove('open'); });
+    $('btn-over-restart').addEventListener('click', function () {
+      $('modal-over').classList.remove('open');
+      $('btn-reset').click();
+    });
     $('btn-confirm-reset').addEventListener('click', function () {
       var p0 = PRINCIPAL_STEPS[+$('rng-principal').value];
       var lev = LEVERAGE_STEPS[+$('rng-leverage').value];
@@ -924,6 +970,9 @@
     renderAll();
     await poll();
     loadChart();
+    if (state.over) {
+      showGameOver({ net: state.over.net, shortfall: state.over.shortfall || 0 });
+    }
     setInterval(poll, 3000);
     setInterval(function () { renderAll(); }, 30000);
     // ⌘R / 菜单「刷新行情」：清缓存重拉行情与图表

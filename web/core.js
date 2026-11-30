@@ -12,9 +12,10 @@
     slippage: 0.001,           // 现价成交滑点 0.1%（买入向上、卖出向下，永远对你不利）
     fillRatio: 0.5,            // 限价单每轮最多成交剩余量的 50%（排队 / 部分成交）
     marginRateAnnual: 0.086,   // 配资年化利率 8.6%，按自然日计息
-    marginWarn: 1.5,           // 维持担保比例低于 150% 预警
-    marginCall: 1.3,           // 低于 130% 触发风控：禁止再买入
-    maxLeverage: 10            // 杠杆上限
+    marginWarn: 1.15,          // 维持担保比例低于 115% 预警
+    marginCall: 1.05,          // 低于 105% 强制平仓（场外配资口径：总资产 / 配资）
+    maxLeverage: 10,           // 杠杆上限
+    forceCloseChunk: 10000     // 强平单笔最多卖出的股数
   };
 
   function round2(n) { return Math.round((n + Number.EPSILON) * 100) / 100; }
@@ -154,6 +155,7 @@
   /** 下单前校验，返回 null 表示通过。opts 可带 limitUp / limitDown 做涨跌停校验 */
   function checkOrder(state, side, code, price, qty, opts) {
     var o = opts || {};
+    if (state.over) return '账户已强制平仓，请重新开局';
     if (!(price > 0)) return '价格无效';
     if (!(qty > 0) || qty % CFG.lotSize !== 0) return '数量必须是 ' + CFG.lotSize + ' 的整数倍';
     if (o.limitUp > 0 && side === 'buy' && price > o.limitUp + 1e-9) {
@@ -272,6 +274,59 @@
     return filled;
   }
 
+  /**
+   * 强制平仓：维持担保比例跌破追保线时，券商把持仓全部卖掉。
+   * 强平时按担保品处置，忽略 T+1 与可卖数量；卖不完的部分按成本价折价处理。
+   * 返回 { trades, gross, net, ratio, shortfall }，net <= 0 即穿仓。
+   */
+  function forceLiquidate(state, quoteMap, ratio) {
+    var trades = [];
+    var o = state.orders || [];
+    for (var i = 0; i < o.length; i++) {
+      if (o[i].status === 'pending' || o[i].status === 'partial') {
+        o[i].status = 'cancelled';
+        o[i].note = '强制平仓，委托作废';
+      }
+    }
+    Object.keys(state.positions).forEach(function (code) {
+      var p = state.positions[code];
+      if (!p || !(p.qty > 0)) return;
+      var q = quoteMap && quoteMap[code];
+      var px = q && q.price > 0 ? marketFill('sell', q.price) : marketFill('sell', p.cost || 0);
+      if (!(px > 0)) px = 0.01;
+      p.available = p.qty;                       // 担保品处置，不受 T+1 限制
+      var left = p.qty;
+      var guard = 0;
+      while (left > 0 && guard++ < 100) {
+        var step = Math.min(left, CFG.forceCloseChunk);
+        step = Math.floor(step / CFG.lotSize) * CFG.lotSize || Math.min(left, CFG.lotSize);
+        var t = execute(state, 'sell', code, p.name, px, step, { forced: true });
+        if (!t) break;
+        t.note = '强制平仓';
+        trades.push(t);
+        left = state.positions[code] ? state.positions[code].qty : 0;
+      }
+      if (state.positions[code]) delete state.positions[code];
+    });
+    var gross = round2(state.cash);
+    var net = round2(gross - (state.debt || 0));
+    state.over = {
+      at: new Date().toISOString(),
+      ratio: ratio ? round2(ratio) : 0,
+      gross: gross,
+      net: net,
+      shortfall: net < 0 ? round2(-net) : 0,
+      principal: round2(state.principal || state.initialCash),
+      initialCash: round2(state.principal || state.initialCash),
+      since: state.createdAt || null,
+      trades: trades.length
+    };
+    // 结算：配资方收走本息，剩下的净资产归用户；穿仓则归零（欠款仅记录，不再计入账户）
+    state.cash = net > 0 ? net : 0;
+    state.debt = 0;
+    return { trades: trades, gross: gross, net: net, shortfall: state.over.shortfall, ratio: state.over.ratio };
+  }
+
   function cancelOrder(state, id) {
     for (var i = 0; i < state.orders.length; i++) {
       if (state.orders[i].id === id && (state.orders[i].status === 'pending' || state.orders[i].status === 'partial')) {
@@ -365,6 +420,7 @@
     placeLimit: placeLimit,
     matchOrders: matchOrders,
     cancelOrder: cancelOrder,
+    forceLiquidate: forceLiquidate,
     portfolio: portfolio,
     recordEquity: recordEquity,
     marketPhase: marketPhase

@@ -115,6 +115,28 @@ const s10 = C.newState(1000000, 1);
 eq(s10.debt, 0, '不加杠杆无负债');
 eq(C.portfolio(s10, {}).marginRatio, 0, '无负债不计算担保比例');
 
+/* 5f. 强制平仓与穿仓 */
+const s11 = C.newState(1000000, 3);
+C.execute(s11, 'buy', 'sh600519', '贵州茅台', 600, 4700);
+const pf11 = C.portfolio(s11, { 'sh600519': { price: 400 } });
+ok(pf11.marginRatio < C.CFG.marginCall, '担保比例跌破平仓线');
+const liq = C.forceLiquidate(s11, { 'sh600519': { price: 400 } }, pf11.marginRatio);
+ok(liq.trades.length > 0, '强平产生成交');
+eq(Object.keys(s11.positions).length, 0, '强平后无持仓');
+eq(s11.debt, 0, '强平后负债结清');
+ok(s11.over && s11.over.ratio > 0, '记录强平结算信息');
+ok(s11.cash > 0, '未穿仓时剩余净资产保留');
+ok(C.checkOrder(s11, 'buy', 'sh600519', 400, 100) !== null, '强平后禁止下单');
+
+const s12 = C.newState(1000000, 10);
+C.execute(s12, 'buy', 'sh600519', '贵州茅台', 600, 16000);
+const pf12 = C.portfolio(s12, { 'sh600519': { price: 400 } });
+const liq2 = C.forceLiquidate(s12, { 'sh600519': { price: 400 } }, pf12.marginRatio);
+ok(liq2.net <= 0, '穿仓时净资产为负');
+ok(s12.over.shortfall > 0, '记录穿仓欠款');
+eq(s12.cash, 0, '穿仓后账户归零');
+eq(C.portfolio(s12, {}).total, 0, '穿仓后总资产为 0');
+
 /* 6. 撤单 */
 let s4 = C.newState(100000);
 const r2 = C.placeLimit(s4, 'buy', 'sz000001', '平安银行', 9.0, 100);
