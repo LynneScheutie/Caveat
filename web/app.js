@@ -1,4 +1,4 @@
-/* 炒股模拟器 · 界面与交互 */
+/* Caveat · 炒股模拟器 · 界面与交互 */
 (function () {
   'use strict';
 

@@ -4,7 +4,7 @@ import WebKit
 // MARK: - 日志
 
 enum Diag {
-    static let appName = "StockSim"
+    static let appName = "Caveat"
 
     static var fileURL: URL {
         let base = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first!
@@ -220,10 +220,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered,
                           defer: false)
-        window.title = "炒股模拟器"
+        window.title = "Caveat · 炒股模拟器"
         window.minSize = NSSize(width: 1120, height: 720)
         window.backgroundColor = NSColor(calibratedRed: 0.047, green: 0.055, blue: 0.071, alpha: 1)
-        window.setFrameAutosaveName("StockSimMain")
+        window.setFrameAutosaveName("CaveatMain")
         window.center()
 
         let config = WKWebViewConfiguration()
@@ -271,15 +271,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         main.addItem(appItem)
         let appMenu = NSMenu()
         appItem.submenu = appMenu
-        appMenu.addItem(withTitle: "关于 炒股模拟器",
+        appMenu.addItem(withTitle: "关于 Caveat",
                         action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "隐藏 炒股模拟器", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "隐藏 Caveat", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = appMenu.addItem(withTitle: "隐藏其他", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         hideOthers.keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(withTitle: "显示全部", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "退出 炒股模拟器", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "退出 Caveat", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let editItem = NSMenuItem()
         main.addItem(editItem)
@@ -358,7 +358,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
         let alert = NSAlert()
-        alert.messageText = "炒股模拟器"
+        alert.messageText = "Caveat"
         alert.informativeText = message
         alert.addButton(withTitle: "好")
         alert.beginSheetModal(for: window) { _ in completionHandler() }
@@ -367,7 +367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
         let alert = NSAlert()
-        alert.messageText = "炒股模拟器"
+        alert.messageText = "Caveat"
         alert.informativeText = message
         alert.addButton(withTitle: "确定")
         alert.addButton(withTitle: "取消")
