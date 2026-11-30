@@ -187,12 +187,25 @@
     }, 400);
   }
 
+  function CFG() { return Core.CFG; }
+
   function money(n, d) {
     if (n === null || n === undefined || isNaN(n)) return '--';
     var s = Number(n).toFixed(d === undefined ? 2 : d);
     var parts = s.split('.');
     parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
     return parts.join('.');
+  }
+
+  /** 约数口径：本金与配资只给量级，不给精确数字 */
+  function wan(n) {
+    n = Number(n) || 0;
+    if (n >= 1e8) return +(n / 1e8).toFixed(2) + ' 亿';
+    if (n >= 1e4) {
+      var v = n / 1e4;
+      return (Math.abs(v - Math.round(v)) < 0.05 ? Math.round(v) : v.toFixed(1)) + ' 万';
+    }
+    return Math.round(n) + ' 元';
   }
 
   function pct(n) {
@@ -226,6 +239,24 @@
     var rt = $('m-ret');
     rt.textContent = pct(p.returnPct);
     rt.className = 'num ' + cls(p.returnPct);
+
+    var db = $('m-debt');
+    db.textContent = p.debt > 0 ? money(p.debt, 0) : '无';
+    db.className = 'num' + (p.debt > 0 ? ' flat' : '');
+
+    var rk = $('m-risk');
+    if (p.debt > 0) {
+      var ratio = p.marginRatio;
+      rk.textContent = (ratio * 100).toFixed(0) + '%';
+      rk.className = 'num ' + (ratio < CFG().marginCall ? 'down' : ratio < CFG().marginWarn ? 'warn' : 'flat');
+    } else {
+      rk.textContent = '--';
+      rk.className = 'num flat';
+    }
+
+    var lev = $('brand-lev');
+    lev.textContent = '×' + (p.leverage || 1);
+    lev.className = 'tag lev' + ((p.leverage || 1) >= 3 ? ' hot' : '');
 
     $('cnt-pos').textContent = p.positions.length ? p.positions.length : '';
     $('cnt-ord').textContent = state.orders.filter(activeOrder).length || '';
@@ -384,6 +415,13 @@
     if (!(qty > 0)) return toast('请输入数量');
     if (qty % Core.CFG.lotSize !== 0) return toast('数量必须是 ' + Core.CFG.lotSize + ' 股的整数倍');
 
+    if (side === 'buy' && state.debt > 0) {
+      var pf = Core.portfolio(state, quoteMap);
+      if (pf.marginRatio > 0 && pf.marginRatio < Core.CFG.marginCall) {
+        return toast('维持担保比例 ' + (pf.marginRatio * 100).toFixed(0) + '%，低于 130%，券商风控禁止买入');
+      }
+    }
+
     var name = q ? q.name : current;
     var limits = { limitUp: q && q.limitUp, limitDown: q && q.limitDown };
     var err = Core.checkOrder(state, side, current, price, qty, limits);
@@ -497,7 +535,9 @@
     var st = $('market-status');
     st.className = 'status' + (phase.open ? ' live' : '');
     st.querySelector('span').textContent = phase.open ? '交易中' : phase.label;
-    $('tab-sum').textContent = '初始资金 ' + money(state.initialCash, 0) + ' 元 · 费用：佣金万2.5(最低5元) + 印花税千0.5(卖出) + 滑点0.1%';
+    $('tab-sum').textContent = '本金 ' + wan(state.principal || state.initialCash) + ' · 杠杆 ×' + (state.leverage || 1) +
+      (state.debt > 0 ? ' · 配资 ' + wan(state.debt) + '（年化 8.6% 计息）' : '') +
+      ' · 费用：佣金万2.5(最低5元) + 印花税千0.5(卖出) + 滑点0.1%';
     chart.setOverlay(buildOverlay());
   }
 
@@ -789,21 +829,62 @@
       });
     });
 
-    // 重置
+    // 开局设置
+    var PRINCIPAL_STEPS = [10000, 50000, 100000, 500000, 1000000, 5000000, 10000000];
+    var LEVERAGE_STEPS = [1, 1.5, 2, 3, 5, 8, 10];
+
+    function paintRange(el) {
+      var pctv = (el.value - el.min) / (el.max - el.min) * 100;
+      el.style.background = 'linear-gradient(90deg, rgba(217,164,65,.85) 0%, rgba(217,164,65,.85) ' +
+        pctv + '%, rgba(255,255,255,.10) ' + pctv + '%)';
+    }
+
+    function updateSetupPreview() {
+      var idx = +$('rng-principal').value;
+      var lidx = +$('rng-leverage').value;
+      var p0 = PRINCIPAL_STEPS[idx];
+      var lev = LEVERAGE_STEPS[lidx];
+      var debt = p0 * (lev - 1);
+      var daily = debt * Core.CFG.marginRateAnnual / 365;
+      $('lbl-principal').textContent = '约 ' + wan(p0);
+      $('lbl-leverage').textContent = '×' + lev + (lev === 1 ? ' 不借钱' : '');
+      paintRange($('rng-principal'));
+      paintRange($('rng-leverage'));
+
+      var html = '可动用 <b>约 ' + wan(p0 + debt) + '</b>';
+      if (debt > 0) {
+        html += ' · 配资 <b>约 ' + wan(debt) + '</b><br>日息 <b>约 ' + Math.round(daily) + ' 元</b>' +
+          ' · 满仓跌 10%，本金 <span class="danger">−' + (10 * lev).toFixed(0) + '%</span>';
+      } else {
+        html += '<br>不加杠杆：亏多少就是多少，也不会被追保。';
+      }
+      $('setup-preview').innerHTML = html;
+    }
+
+    $('rng-principal').addEventListener('input', updateSetupPreview);
+    $('rng-leverage').addEventListener('input', updateSetupPreview);
+
     $('btn-reset').addEventListener('click', function () {
-      $('in-reset-cash').value = state ? state.initialCash : 1000000;
+      var p0 = state ? (state.principal || state.initialCash) : 1000000;
+      var lev = state ? (state.leverage || 1) : 1;
+      var pi = PRINCIPAL_STEPS.indexOf(p0);
+      var li = LEVERAGE_STEPS.indexOf(lev);
+      $('rng-principal').value = pi >= 0 ? pi : 4;
+      $('rng-leverage').value = li >= 0 ? li : 0;
+      updateSetupPreview();
       $('modal-mask').classList.add('open');
     });
     $('btn-cancel-reset').addEventListener('click', function () { $('modal-mask').classList.remove('open'); });
     $('btn-confirm-reset').addEventListener('click', function () {
-      var cash = parseFloat($('in-reset-cash').value.replace(/,/g, ''));
-      if (!(cash >= 10000)) return toast('初始资金至少 10000 元');
-      state = Core.newState(cash);
+      var p0 = PRINCIPAL_STEPS[+$('rng-principal').value];
+      var lev = LEVERAGE_STEPS[+$('rng-leverage').value];
+      state = Core.newState(p0, lev);
+      if (state.watchlist.indexOf(V.META.code) === -1) state.watchlist.unshift(V.META.code);
       save();
       $('modal-mask').classList.remove('open');
       renderAll();
       drawEquityPane();
-      toast('账户已重置，初始资金 ' + money(cash, 0) + ' 元');
+      toast('开局：本金 ' + wan(p0) + ' · 杠杆 ×' + lev + (lev > 1 ? '（配资 ' + wan(p0 * (lev - 1)) + '）' : ''));
     });
 
     window.addEventListener('keydown', function (e) {
@@ -821,6 +902,7 @@
       try {
         state = JSON.parse(raw);
         if (!state || !state.positions) state = Core.newState();
+        else Core.migrate(state);
       } catch (e) { state = Core.newState(); }
     } else {
       state = Core.newState();

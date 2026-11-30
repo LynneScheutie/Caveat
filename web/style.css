@@ -31,6 +31,7 @@ html, body {
 
 button, input, select { font-family: inherit; }
 
+.warn { color: var(--gold) !important; }
 .up { color: var(--up); }
 .down { color: var(--down); }
 .flat { color: var(--flat); }
@@ -78,7 +79,7 @@ header {
   letter-spacing: .3px;
 }
 
-.metrics { display: flex; align-items: center; gap: 26px; flex: 1; min-width: 0; }
+.metrics { display: flex; align-items: center; gap: 20px; flex: 1; min-width: 0; }
 
 .metric { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .metric label { font-size: 10.5px; color: var(--text-3); letter-spacing: .3px; }
@@ -524,3 +525,47 @@ tbody td .cd { display: block; font-size: 10px; color: var(--text-3); }
 ::-webkit-scrollbar-thumb { background: #2a3038; border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-thumb:hover { background: #3a424d; background-clip: content-box; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* 杠杆标记 */
+.brand .tag.lev {
+  margin-left: 2px;
+  color: var(--gold);
+  border-color: rgba(217,164,65,.38);
+  background: rgba(217,164,65,.10);
+  font-variant-numeric: tabular-nums;
+}
+.brand .tag.lev.hot { color: #e5484d; border-color: rgba(229,72,77,.45); background: rgba(229,72,77,.10); }
+
+/* 开局设置：滑条 */
+#modal-mask .modal { width: 392px; padding: 20px; }
+.modal .field label { display: flex; justify-content: space-between; align-items: baseline; }
+.modal .field .val { color: var(--text); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.rng {
+  -webkit-appearance: none; appearance: none;
+  width: 100%; height: 4px; margin: 10px 0 0;
+  border-radius: 3px;
+  background: linear-gradient(90deg, rgba(217,164,65,.85) 0%, rgba(217,164,65,.85) 50%, rgba(255,255,255,.10) 50%);
+  outline: none;
+}
+.rng::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 15px; height: 15px; border-radius: 50%;
+  background: var(--gold);
+  border: 2px solid #12161c;
+  box-shadow: 0 0 0 1px rgba(217,164,65,.55), 0 2px 6px rgba(0,0,0,.5);
+  cursor: pointer;
+}
+.ticks { display: flex; justify-content: space-between; margin-top: 7px; font-size: 9.5px; color: var(--text-3); }
+.ticks span { flex: 1; text-align: center; }
+.preview {
+  margin: 4px 0 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255,255,255,.02);
+  font-size: 11.5px;
+  line-height: 1.75;
+  color: var(--text-2);
+}
+.preview b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.preview .danger { color: #e5484d; }

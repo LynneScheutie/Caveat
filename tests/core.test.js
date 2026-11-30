@@ -95,6 +95,26 @@ ok(C.checkOrder(s8, 'buy', 'sz000001', 11, 100, { limitUp: 10.5 }) !== null, '�
 ok(C.checkOrder(s8, 'sell', 'sz000001', 8, 100, { limitDown: 9.0 }) !== null, '低于跌停价被拦截');
 ok(C.checkOrder(s8, 'buy', 'sz000001', 10.4, 100, { limitUp: 10.5 }) === null, '涨停价内可挂单');
 
+/* 5e. 杠杆与配资 */
+const s9 = C.newState(1000000, 3);
+eq(s9.principal, 1000000, '本金');
+eq(s9.leverage, 3, '杠杆倍数');
+eq(s9.debt, 2000000, '配资负债 = 本金 × (杠杆−1)');
+eq(s9.cash, 3000000, '可动用资金 = 本金 + 配资');
+let p9 = C.portfolio(s9, {});
+eq(p9.total, 1000000, '开局净资产 = 本金');
+eq(p9.marginRatio, 1.5, '开局维持担保比例 150%');
+eq(p9.returnPct, 0, '开局收益率 0');
+
+const fee = C.accrueInterest(s9, '2099-01-11');
+ok(fee > 0, '跨日计提利息');
+ok(s9.interest === fee, '累计利息记账');
+ok(s9.cash < 3000000, '利息从现金扣除');
+
+const s10 = C.newState(1000000, 1);
+eq(s10.debt, 0, '不加杠杆无负债');
+eq(C.portfolio(s10, {}).marginRatio, 0, '无负债不计算担保比例');
+
 /* 6. 撤单 */
 let s4 = C.newState(100000);
 const r2 = C.placeLimit(s4, 'buy', 'sz000001', '平安银行', 9.0, 100);

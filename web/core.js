@@ -10,7 +10,11 @@
     lotSize: 100,              // 一手 100 股
     initialCash: 1000000,
     slippage: 0.001,           // 现价成交滑点 0.1%（买入向上、卖出向下，永远对你不利）
-    fillRatio: 0.5             // 限价单每轮最多成交剩余量的 50%（排队 / 部分成交）
+    fillRatio: 0.5,            // 限价单每轮最多成交剩余量的 50%（排队 / 部分成交）
+    marginRateAnnual: 0.086,   // 配资年化利率 8.6%，按自然日计息
+    marginWarn: 1.5,           // 维持担保比例低于 150% 预警
+    marginCall: 1.3,           // 低于 130% 触发风控：禁止再买入
+    maxLeverage: 10            // 杠杆上限
   };
 
   function round2(n) { return Math.round((n + Number.EPSILON) * 100) / 100; }
@@ -56,20 +60,27 @@
     return x.getFullYear() + '-' + (m < 10 ? '0' + m : m) + '-' + (day < 10 ? '0' + day : day);
   }
 
-  function newState(initialCash) {
-    var cash = Number(initialCash) > 0 ? Number(initialCash) : CFG.initialCash;
+  function newState(principal, leverage) {
+    var p0 = Number(principal) > 0 ? Number(principal) : CFG.initialCash;
+    var lev = Number(leverage) >= 1 ? Math.min(CFG.maxLeverage, Number(leverage)) : 1;
+    var debt = round2(p0 * (lev - 1));
     var now = new Date().toISOString();
     return {
-      version: 1,
+      version: 2,
       createdAt: now,
-      initialCash: round2(cash),
-      cash: round2(cash),
+      principal: round2(p0),        // 自有本金（收益率的分母）
+      leverage: lev,                // 杠杆倍数
+      debt: debt,                   // 配资负债
+      interest: 0,                  // 累计已计利息
+      initialCash: round2(p0),      // 兼容字段：本金
+      cash: round2(p0 + debt),
       positions: {},          // code -> {code,name,qty,available,cost,lastBuy}
       orders: [],             // 委托
       trades: [],             // 成交
       equity: [],             // 资金曲线 [{t,v}]
       watchlist: ['sh600519', 'sz000858', 'sz300750', 'sh601318', 'sz002594', 'sh510300'],
-      tradeDate: todayKey(),  // 用于 T+1 滚动
+      tradeDate: todayKey(),      // 用于 T+1 滚动
+      lastInterestDay: todayKey(),// 上次计息日
       seq: 1
     };
   }
@@ -79,10 +90,42 @@
     return prefix + Date.now().toString(36) + '-' + state.seq;
   }
 
+  /** 旧存档补字段：没有 principal / leverage 的按无杠杆处理 */
+  function migrate(state) {
+    if (!state) return state;
+    if (!(state.principal > 0)) state.principal = state.initialCash || CFG.initialCash;
+    if (!(state.leverage >= 1)) state.leverage = 1;
+    if (!(state.debt >= 0)) state.debt = 0;
+    if (!(state.interest >= 0)) state.interest = 0;
+    if (!state.lastInterestDay) state.lastInterestDay = state.tradeDate || todayKey();
+    return state;
+  }
+
+  /** 按自然日计提配资利息，现金不够就滚进负债 */
+  function accrueInterest(state, dayKey) {
+    if (!(state.debt > 0)) { state.lastInterestDay = dayKey; return 0; }
+    var from = state.lastInterestDay || dayKey;
+    var days = Math.max(0, Math.round((Date.parse(dayKey) - Date.parse(from)) / 86400000));
+    if (!days) return 0;
+    var fee = round2(state.debt * CFG.marginRateAnnual / 365 * days);
+    if (fee <= 0) { state.lastInterestDay = dayKey; return 0; }
+    state.interest = round2((state.interest || 0) + fee);
+    if (state.cash >= fee) {
+      state.cash = round2(state.cash - fee);
+    } else {
+      state.debt = round2(state.debt + (fee - state.cash));
+      state.cash = 0;
+    }
+    state.lastInterestDay = dayKey;
+    return fee;
+  }
+
   /** 跨交易日时把持仓全部置为可卖（T+1 解禁） */
   function rollDay(state, dayKey) {
     var k = dayKey || todayKey();
+    migrate(state);
     if (state.tradeDate === k) return false;
+    accrueInterest(state, k);
     Object.keys(state.positions).forEach(function (code) {
       var p = state.positions[code];
       p.available = p.qty;
@@ -260,14 +303,23 @@
       });
     });
     rows.sort(function (a, b) { return b.value - a.value; });
-    var total = round2(state.cash + mv);
+    var gross = round2(state.cash + mv);
+    var debt = round2(state.debt || 0);
+    var total = round2(gross - debt);          // 净资产 = 总资产 − 负债
+    var principal = state.principal > 0 ? state.principal : state.initialCash;
     return {
       cash: round2(state.cash),
       marketValue: round2(mv),
+      gross: gross,                            // 含配资的总资产
+      debt: debt,
+      principal: round2(principal),
+      leverage: state.leverage || 1,
+      interest: round2(state.interest || 0),
       total: total,
       floatPnl: round2(pnl),
-      totalPnl: round2(total - state.initialCash),
-      returnPct: state.initialCash > 0 ? ((total - state.initialCash) / state.initialCash) * 100 : 0,
+      totalPnl: round2(total - principal),
+      returnPct: principal > 0 ? ((total - principal) / principal) * 100 : 0,
+      marginRatio: debt > 0 ? gross / debt : 0,  // 维持担保比例
       positions: rows
     };
   }
@@ -303,6 +355,8 @@
     fees: fees,
     todayKey: todayKey,
     newState: newState,
+    migrate: migrate,
+    accrueInterest: accrueInterest,
     rollDay: rollDay,
     maxBuyQty: maxBuyQty,
     availableQty: availableQty,

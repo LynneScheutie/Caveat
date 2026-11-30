@@ -10,7 +10,7 @@
 <div id="app">
 
   <header>
-    <div class="brand"><span class="dot"></span>Caveat<span class="tag">炒股模拟器</span></div>
+    <div class="brand"><span class="dot"></span>Caveat<span class="tag">炒股模拟器</span><span class="tag lev" id="brand-lev">×1</span></div>
     <div class="metrics">
       <div class="metric"><label>总资产</label><b id="m-total" class="num">--</b></div>
       <div class="metric"><label>可用资金</label><b id="m-cash" class="num">--</b></div>
@@ -18,6 +18,8 @@
       <div class="metric"><label>浮动盈亏</label><b id="m-float" class="num">--</b></div>
       <div class="metric"><label>累计收益</label><b id="m-pnl" class="num">--</b></div>
       <div class="metric"><label>收益率</label><b id="m-ret" class="num">--</b></div>
+      <div class="metric"><label>配资负债</label><b id="m-debt" class="num">--</b></div>
+      <div class="metric"><label>担保比例</label><b id="m-risk" class="num">--</b></div>
     </div>
     <div class="actions">
       <span class="status" id="market-status"><i class="led"></i><span>行情连接中</span></span>
@@ -174,15 +176,26 @@
 
 <div id="modal-mask">
   <div class="modal">
-    <h3>重置模拟账户</h3>
-    <p>清空所有持仓、委托与成交记录，按新的初始资金重新开始。此操作不可撤销。</p>
+    <h3>开局设置</h3>
+    <p>本金决定你能亏多少，杠杆决定你亏得多快。确认后清空当前持仓、委托与成交记录，此操作不可撤销。</p>
+
     <div class="field">
-      <label>初始资金（元）</label>
-      <div class="input-row"><input id="in-reset-cash" type="text" inputmode="numeric" value="1000000"></div>
+      <label>本金 <span class="val" id="lbl-principal">约 100 万</span></label>
+      <input class="rng" type="range" id="rng-principal" min="0" max="6" step="1" value="4">
+      <div class="ticks"><span>1 万</span><span>5 万</span><span>10 万</span><span>50 万</span><span>100 万</span><span>500 万</span><span>1000 万</span></div>
     </div>
+
+    <div class="field">
+      <label>杠杆 <span class="val" id="lbl-leverage">×1 不借钱</span></label>
+      <input class="rng" type="range" id="rng-leverage" min="0" max="6" step="1" value="0">
+      <div class="ticks"><span>×1</span><span>×1.5</span><span>×2</span><span>×3</span><span>×5</span><span>×8</span><span>×10</span></div>
+    </div>
+
+    <div class="preview" id="setup-preview"></div>
+
     <div class="btns">
-      <button id="btn-cancel-reset">取消</button>
-      <button class="primary" id="btn-confirm-reset">确认重置</button>
+      <button id="btn-cancel-reset">再想想</button>
+      <button class="primary" id="btn-confirm-reset">就这么开</button>
     </div>
   </div>
 </div>
